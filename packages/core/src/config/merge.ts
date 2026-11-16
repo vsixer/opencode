@@ -1,6 +1,6 @@
 export * as ConfigMerge from "./merge.js"
 
-import { isRecord } from "@opencode/ai/utils/record"
+import { isRecord } from "@opencode/util/record"
 import { ConfigMergeV1 } from "../v1/config/merge.js"
 
 // Слоистое слияние определений (commands/agents/skills) при совпадении имён

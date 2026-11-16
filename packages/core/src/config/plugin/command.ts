@@ -1,13 +1,13 @@
 export * as ConfigCommandPlugin from "./command.js"
 
 import { define } from "@opencode/plugin/effect/plugin"
-import { Info, type Entry } from "@opencode/schema/config"
+import type { Entry } from "@opencode/schema/config"
 import { ConfigCommand } from "@opencode/schema/config/command"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { AppProcess } from "@opencode/util/process"
 import path from "path"
-import { Effect, Option, PubSub, Schema, Stream } from "effect"
+import { Effect, Result, SchemaIssue, SchemaParser } from "effect"
 import { ChildProcess } from "effect/process"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
@@ -20,8 +20,10 @@ import { SubagentJob } from "../../session/subagent-job.js"
 import { ShellSelect } from "../../shell/select.js"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
+import { ConfigEntryObserver } from "./entry-observer.js"
 
-const decodeCommand = Schema.decodeUnknownOption(ConfigCommand.Info)
+const decodeCommand = SchemaParser.decodeUnknownResult(ConfigCommand.Info)
+const formatIssue = SchemaIssue.makeFormatterDefault()
 
 export const Plugin = define({
   id: "opencode.config.command",
@@ -56,7 +58,10 @@ export const Plugin = define({
         // команда с пустым шаблоном, как и в upstream-загрузчике.
         if (content === undefined) continue
         const markdown = ConfigMarkdown.parseOption(content)
-        if (!markdown) continue
+        if (!markdown) {
+          yield* Effect.logWarning("command file skipped", { filepath, reason: "markdown" })
+          continue
+        }
         const name = path
           .relative(entry.path, filepath)
           .replaceAll("\\", "/")
@@ -108,15 +113,23 @@ export const Plugin = define({
       const folded = yield* Effect.forEach(
         Object.entries(composed),
         ([name, item]) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             // reasoningEffort не поле команды, а приватный канал реестра:
             // извлекается до decode и попадает в Command.Info напрямую.
             // merge — директива слоистой склейки, в итоговой команде не нужна.
             const reasoningEffort =
               typeof item.frontmatter.reasoningEffort === "string" ? item.frontmatter.reasoningEffort : undefined
             const { reasoningEffort: _stripped, merge: _merge, ...frontmatter } = item.frontmatter
-            const info = Option.getOrUndefined(decodeCommand({ ...frontmatter, template: item.body }))
-            if (!info) return undefined
+            const decoded = decodeCommand({ ...frontmatter, template: item.body })
+            if (Result.isFailure(decoded)) {
+              yield* Effect.logWarning("command file skipped", {
+                filepath: item.source,
+                reason: "frontmatter",
+                issue: formatIssue(decoded.failure),
+              })
+              return undefined
+            }
+            const info = decoded.success
             return reasoningEffort === undefined ? { name, info } : { name, info, reasoningEffort }
           }),
         { concurrency: "unbounded" },
@@ -135,45 +148,25 @@ export const Plugin = define({
     const sessions = yield* Session.Service
     const agents = yield* Agent.Service
     const subagents = yield* SubagentJob.Service
+    const observed = yield* ConfigEntryObserver.observeSources({
+      config,
+      event: ctx.event,
+      directories: sourceDirectories,
+      isSource: isCommandSource,
+      load: () => load().pipe(Effect.map((result) => [result])),
+      reload: ctx.command.reload(),
+    })
+    // Слоистый load возвращает { documents, folded }: документы конфига и
+    // склеенные команды с reasoningEffort из реестра. Observer хранит их как
+    // один элемент A; аксессоры сохраняют прежнюю форму доступа.
     const loaded = {
-      documents: [] as { commands: Info["commands"] }[],
-      commands: [] as { name: string; info: ConfigCommand.Info; reasoningEffort?: string }[],
+      get documents() {
+        return observed.documents[0]!.documents
+      },
+      get commands() {
+        return observed.documents[0]!.folded
+      },
     }
-    const reload = load().pipe(
-      Effect.tap((result) =>
-        Effect.sync(() => {
-          loaded.documents = result.documents
-          loaded.commands = result.folded
-        }),
-      ),
-      Effect.andThen(ctx.command.reload()),
-    )
-    // One trigger feed serializes reloads and shares one debounce window;
-    // subscribing before the initial scan means updates racing the scan still
-    // trigger a rebuild. Each source is subscribed eagerly on its own fiber
-    // (Stream.merge and Stream.debounce both open upstream a fiber hop later)
-    // so no update slips through while the debounce starts its pull.
-    const changes = yield* PubSub.sliding<void>(1)
-    const notify = () => PubSub.publish(changes, undefined)
-    yield* config.changes().pipe(
-      Stream.filterEffect((update) => Effect.map(config.entries(), (entries) => isCommandSource(entries, update.path))),
-      Stream.runForEach(notify),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-    yield* ctx.event.subscribe().pipe(
-      Stream.filter((event) => event.type === "config.updated"),
-      Stream.runForEach(notify),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-    const updates = yield* PubSub.subscribe(changes)
-    yield* Stream.fromSubscription(updates).pipe(
-      Stream.debounce("100 millis"),
-      Stream.runForEach(() => reload),
-      Effect.forkScoped({ startImmediately: true }),
-    )
-    const initial = yield* load()
-    loaded.documents = initial.documents
-    loaded.commands = initial.folded
     yield* ctx.command.transform((editor) => {
       const add = (name: string, command: ConfigCommand.Info, reasoningEffort?: string) => {
         const subagent = command.subagent ?? command.subtask
@@ -223,7 +216,6 @@ export const Plugin = define({
                   description: command.description ?? name,
                 }
                 yield* subagents.start(recovery)
-                yield* subagents.background(recovery)
                 return
               }
               if (agent !== undefined) {
@@ -248,12 +240,12 @@ export const Plugin = define({
   }),
 })
 
-// Keep in sync with the loadFiles scan pattern and the name-strip regex in decode.
+// Keep in sync with the loadFiles scan pattern and the name-strip regex in loadEntry.
 const sourceDirectories = ["command", "commands"] as const
 
 // Matches anything at or under <root>/{command,commands}, plus the agent-models
 // registry files under <root>/config so registry edits rebuild too.
-function isCommandSource(entries: Entry[], file: string) {
+function isCommandSource(entries: readonly Entry[], file: string) {
   const target = path.resolve(file)
   return entries.some(
     (entry) =>
@@ -285,14 +277,14 @@ function evaluateTemplate(
     const args = parseArguments(input)
     const placeholders = template.match(placeholderRegex) ?? []
     const last = Math.max(0, ...placeholders.map((item) => Number(item.slice(1))))
-    const expanded = template.replaceAll(placeholderRegex, (_, index) => {
+    const withArguments = template.replaceAll(argumentRegex, (match, index) => {
+      if (match === "$ARGUMENTS") return input
       const position = Number(index)
       const argIndex = position - 1
       if (argIndex >= args.length) return ""
       if (position === last) return args.slice(argIndex).join(" ")
       return args[argIndex]
     })
-    const withArguments = expanded.replaceAll("$ARGUMENTS", () => input)
     const text =
       placeholders.length === 0 && !template.includes("$ARGUMENTS") && input.trim()
         ? `${withArguments}\n\n${input}`.trim()
@@ -331,6 +323,7 @@ function parseArguments(input: string) {
 }
 
 const argsRegex = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi
-const placeholderRegex = /\$(\d+)/g
+const placeholderRegex = /\$([1-9]\d*)/g
+const argumentRegex = /\$(?:ARGUMENTS|([1-9]\d*))/g
 const quoteTrimRegex = /^["']|["']$/g
 const shellRegex = /!`([^`]+)`/g

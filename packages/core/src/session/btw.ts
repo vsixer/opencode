@@ -1,6 +1,7 @@
 export * as SessionBtw from "./btw.js"
 
-import { LLMClient, LLMEvent, LLMRequest, Message, SystemPart } from "@opencode/ai"
+import { LLMClient } from "@opencode/ai/effect"
+import { LLMEvent, Message, SystemPart, type LLMRequest } from "@opencode/ai"
 import type { StreamOptions } from "@opencode/ai/route"
 import { ascending } from "@opencode/schema/identifier"
 import { Btw } from "@opencode/schema/btw"
@@ -13,7 +14,6 @@ import { Plugin } from "../plugin/service.js"
 import { SessionContext } from "./context.js"
 import { SessionHistory } from "./history.js"
 import { SessionModelRequest } from "./model-request.js"
-import { SessionProviderContext } from "./provider-context.js"
 import { SessionSchema } from "./schema.js"
 import { freezeSnapshot, SIDE_CHAT_INSTRUCTION } from "./btw/snapshot.js"
 
@@ -61,12 +61,14 @@ export const open = Effect.fn("SessionBtw.open")(function* (input: { parent: Ses
     const context = yield* SessionContext.Service
     const database = yield* Database.Service
     const selection = yield* context.select(input.parent.id)
-    const model = yield* context.resolveModel(selection.session)
+    const model = yield* context.resolveModel(selection.session, { kind: "generate", agent: selection.agent.id })
     const history = yield* SessionHistory.preview(
       database.db,
       selection.session.id,
       selection.instructions,
-      SessionProviderContext.provenance(model) ?? "local",
+      // Boundary как Model.Ref (providerID+variant внутри) покрывает прежний
+      // провайдер-скоуп SessionProviderContext.provenance после его удаления upstream.
+      model.ref,
     )
     const frozen = freezeSnapshot(history.messages)
     const transcript = SessionModelRequest.baseTranscript({
@@ -115,7 +117,10 @@ export const open = Effect.fn("SessionBtw.open")(function* (input: { parent: Ses
 const runTurn = (state: BtwState, messages: ReadonlyArray<Message>, queue: Queue.Queue<Btw.Part, Cause.Done>) =>
   Effect.gen(function* () {
     const llm = yield* LLMClient.Service
-    const request = new LLMRequest({ ...LLMRequest.input(state.request), messages: [...messages] })
+    // LLMRequest в upstream теперь plain-object тип, а LLMRequest.input —
+    // фабрика old-API. prepared.request уже нормализован, поэтому новый ход —
+    // это spread сохранённого запроса с подменённой историей сообщений.
+    const request = { ...state.request, messages: [...messages] }
     let text = ""
     let lastBlockID = ""
     const frame = (event: LLMEvent): Btw.Part | undefined => {

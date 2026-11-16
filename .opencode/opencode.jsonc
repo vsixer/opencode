@@ -15,8 +15,10 @@
   },
   "mcp": {},
   "tools": {
-    "github-triage": false,
     "github-pr-search": false,
     "materialize-attachment": true,
+  },
+  "experimental": {
+    "part_rows": true,
   },
 }

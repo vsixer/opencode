@@ -34,7 +34,7 @@ export function BtwPanel(props: { parentID: string; width: number }) {
   const renderer = useRenderer()
   const shortcuts = Keymap.useShortcuts()
   const closeShortcut = () => shortcuts.get("session.btw.close")
-  const subtleSyntax = createMemo(() => generateThinkingSyntax(syntax(), theme.text.muted))
+  const subtleSyntax = createMemo(() => generateThinkingSyntax(syntax(), theme.text.muted, renderer.nativeScene))
 
   const [textareaTarget, setTextareaTarget] = createSignal<TextareaRenderable>()
   let textarea: TextareaRenderable

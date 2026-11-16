@@ -4,7 +4,7 @@ import fs from "fs"
 import path from "path"
 import { type ParseError, printParseErrorCode, parse as parseJsonc } from "jsonc-parser"
 import { Effect } from "effect"
-import { isRecord } from "@opencode/ai/utils/record"
+import { isRecord } from "@opencode/util/record"
 import type { ConfigMerge } from "./merge.js"
 
 // Реестр моделей агентов и команд (agent-models.jsonc).
