@@ -27,7 +27,7 @@ describe("acp windows cwd mapping", () => {
 
   test("keeps posix paths untouched", async () => {
     const parsed = await ACPDirectories.parseCwd("/home/vsixer/work").pipe(ACPDirectoriesTest.runPromise)
-    expect(parsed).toBe("/home/vsixer/work")
+    expect(parsed as string).toBe("/home/vsixer/work")
   })
 
   test("still rejects relative cwd with the original spelling", async () => {
