@@ -2,7 +2,7 @@
 description: "Hidden conflict-resolution subagent (secondary) for fork upstream sync. Called only by the release agent."
 mode: subagent
 hidden: true
-model: polza/deepseek/deepseek-v4-pro
+model: zai-coding-plan/glm-5.3-flash
 temperature: 0.1
 reasoningEffort: high
 tools:

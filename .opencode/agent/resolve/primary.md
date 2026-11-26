@@ -2,7 +2,7 @@
 description: "Hidden conflict-resolution subagent (primary) for fork upstream sync. Called only by the release agent."
 mode: subagent
 hidden: true
-model: openai/gpt-5.6-sol
+model: openai/gpt-6.2-sol
 temperature: 0.1
 reasoningEffort: high
 tools:
