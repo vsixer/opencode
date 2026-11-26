@@ -23,16 +23,19 @@ Usage: ocl-build [prod|dev|all]
 EOF
 }
 
-# Версию берём как актуальный latest из npm-registry и добавляем суффикс форка.
-# +vsixer — это semver build-metadata: виден в --version, но не ломает
-# semver.satisfies для плагинов и не вызывает фолс-наг об обновлении
-# (в отличие от prerelease -vsixer). В офлайне откатываемся на package.json.
+# Версию берём из package.json репозитория и добавляем суффикс форка.
+# npm-пакет opencode-ai заморожен на ветке 1.x (latest = 1.19.5, версий 2.x в
+# нём нет), поэтому его версия не отражает состояние форка и дала бы ложный
+# даунгрейд запечённой версии. +vsixer — это semver build-metadata: виден в
+# --version, но не ломает semver.satisfies для плагинов и не вызывает
+# фолс-наг об обновлении (в отличие от prerelease -vsixer).
+# Извлекаем sed'ом: package.json — это JSONC, require() его не читает.
 fork_version() {
   local base
-  base="$(node -e "fetch('https://registry.npmjs.org/opencode-ai/latest').then(r=>r.json()).then(d=>process.stdout.write(d.version)).catch(()=>process.exit(1))" 2>/dev/null)"
+  base="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$PKG/package.json" | head -n1)"
   if [[ -z "$base" ]]; then
-    echo "npm registry недоступен — fallback на package.json" >&2
-    base="$(node -p "require('$PKG/package.json').version" 2>/dev/null)"
+    echo "ERROR: не удалось прочитать версию из $PKG/package.json" >&2
+    return 1
   fi
   printf '%s\n' "${base}+vsixer"
 }

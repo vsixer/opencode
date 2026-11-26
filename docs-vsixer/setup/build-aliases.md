@@ -4,7 +4,7 @@ Shell aliases defined in `~/.zshrc`. They point to locally-built binaries under 
 
 | Alias | Build channel | Database file | Purpose |
 |---|---|---|---|
-| `oc` | `latest` | `~/.local/share/opencode/opencode.db` | Production fork build (alias repurposed from upstream opencode; upstream has no plain alias now). |
+| `oc` | `latest` | `~/.local/share/opencode/opencode.db` | Production fork build. Since 2026-11-16 this is the plain `opencode` on `PATH` (`~/.opencode/bin/opencode`, installed from `.ocl-builds/prod/opencode` — the stale V1 build that lived there was replaced; backup: `opencode.v1.18.13.bak`). |
 | `oc-dev` | `dev` (current git branch) | `~/.local/share/opencode/opencode-dev.db` | Dev build. Fully isolated from production data. Use for experiments and destructive changes. |
 | `oc-build` | — | — | Rebuilds both binaries from current source. |
 | `oc-local` | `latest` | `~/.local/share/opencode/opencode.db` | Fork fully on the local LLM: `OPENCODE_AGENT_MODELS` → `~/.config/opencode/config/agent-models-local.jsonc` (every registry role, including `builtin:*` built-in agents, → `freetoken/nvidia/Qwen3.6-35B-A3B-NVFP4`). Note: the overlay `agent-models.disabled.jsonc` is shared per directory, so it applies to both registry files. |
@@ -28,15 +28,15 @@ Both binaries update in place. Aliases do not need to change. Takes ~2–3 minut
 
 ## Version scheme
 
-The baked-in version is **npm `opencode-ai@latest` + `+vsixer`** (e.g. `1.18.15+vsixer`), derived in `build.sh` via `fork_version()`. This differs from the upstream builder, which for the `latest` channel fetches npm latest and bumps `patch + 1` (`packages/script/src/index.ts`).
+The baked-in version is **`packages/cli/package.json` version + `+vsixer`** (e.g. `2.2.6+vsixer`), derived in `build.sh` via `fork_version()`. This differs from the upstream builder, which for the `latest` channel fetches npm latest and bumps `patch + 1` (`packages/script/src/index.ts`).
 
 Why `+vsixer` (semver build metadata) and not `-vsixer` (prerelease):
 
 - `+vsixer` keeps `semver.satisfies` returning `true` for caret ranges, so plugin compatibility checks (`checkPluginCompatibility`) still pass.
-- `1.18.15+vsixer` compares **equal** to `1.18.15` in semver — no false «update available» notification.
-- `-vsixer` (prerelease) compares **lower** than `1.18.15`, which breaks both behaviors.
+- `2.2.6+vsixer` compares **equal** to `2.2.6` in semver — no false «update available» notification.
+- `-vsixer` (prerelease) compares **lower** than `2.2.6`, which breaks both behaviors.
 
-Offline fallback: if the npm registry is unreachable, the version falls back to `packages/opencode/package.json` version + `+vsixer`.
+Why not npm `opencode-ai@latest` (the pre-V2 source): that package is the frozen V1 line — its `latest` tag stopped at `1.19.5` and has no 2.x versions, so deriving from it would downgrade the baked version. The extraction reads the version line with `sed` because `packages/cli/package.json` is JSONC (plain `require()` fails on it).
 
 ## Channel → database mapping (why two databases exist)
 
