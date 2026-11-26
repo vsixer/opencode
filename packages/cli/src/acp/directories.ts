@@ -12,21 +12,34 @@ import { ACPError } from "./error"
 const key = "opencode.acp.additionalDirectories"
 const decodeStored = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
+// ACP clients running on a Windows host (e.g. a desktop bot spawning opencode inside
+// WSL) send Windows spellings of paths; map them onto the native filesystem first so
+// isAbsolute checks and session roots land on real directories.
+export function nativePath(p: string): string {
+  if (process.platform === "win32") return p
+  const unc = p.match(/^\\\\wsl(?:\.localhost|\$)\\[^\\]+\\(.*)$/i) ?? p.match(/^\/\/wsl(?:\.localhost|\$)\/[^/]+\/(.*)$/i)
+  if (unc) return `/${unc[1].replaceAll("\\", "/")}`
+  const drive = p.match(/^([a-zA-Z]):[\\/](.*)$/)
+  if (drive) return `/mnt/${drive[1].toLowerCase()}/${drive[2].replaceAll("\\", "/")}`
+  return p
+}
+
 // Permission resources treat `*` and `?` as wildcards.
 export const parse = Effect.fnUntraced(function* (cwd: string, directories: readonly string[] = []) {
   yield* parseCwd(cwd)
-  const invalid = directories.find((directory) => !isAbsolute(directory) || /[*?]/.test(directory))
+  const invalid = directories.find((directory) => !isAbsolute(nativePath(directory)) || /[*?]/.test(directory))
   if (invalid !== undefined) return yield* new ACPError.InvalidAdditionalDirectoryError({ directory: invalid })
-  const root = FSUtil.resolve(cwd)
-  return [...new Set(directories.map((directory) => resolve(FSUtil.windowsPath(directory))))].filter(
+  const root = FSUtil.resolve(nativePath(cwd))
+  return [...new Set(directories.map((directory) => resolve(FSUtil.windowsPath(nativePath(directory)))))].filter(
     (directory) => FSUtil.resolve(directory) !== root,
   )
 })
 
 export const parseCwd = Effect.fnUntraced(function* (cwd: string) {
-  if (!isAbsolute(cwd))
+  const native = nativePath(cwd)
+  if (!isAbsolute(native))
     return yield* new ACPError.InvalidRequestError({ message: `cwd must be an absolute path: ${cwd}`, field: "cwd" })
-  return AbsolutePath.make(cwd)
+  return AbsolutePath.make(native)
 })
 
 export function grant(directories: readonly string[]) {

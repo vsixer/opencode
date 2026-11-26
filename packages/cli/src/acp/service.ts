@@ -150,21 +150,23 @@ export function make(input: {
       return {}
     }),
     newSession: Effect.fnUntraced(function* (params) {
-      const directories = yield* ACPDirectories.parse(params.cwd, params.additionalDirectories)
+      const cwd = ACPDirectories.nativePath(params.cwd)
+      const directories = yield* ACPDirectories.parse(cwd, params.additionalDirectories)
       const mcpServers = yield* supportedMcpServers(params.mcpServers)
       // Load first so a catalog failure leaves no session.
-      yield* input.catalog.get(params.cwd)
+      yield* input.catalog.get(cwd)
       const created = yield* input.client.session
-        .create({ location: { directory: AbsolutePath.make(params.cwd) }, ...ACPDirectories.grant(directories) })
+        .create({ location: { directory: AbsolutePath.make(cwd) }, ...ACPDirectories.grant(directories) })
         .pipe(Effect.catch(ACPClient.classify))
-      const attachment = yield* input.sessions.attach(created, params.cwd, mcpServers)
+      const attachment = yield* input.sessions.attach(created, cwd, mcpServers)
       unprompted.add(attachment.attached.id)
       return { sessionId: attachment.attached.id, configOptions: attachment.configOptions }
     }),
     loadSession: Effect.fnUntraced(function* (params) {
-      const directories = yield* ACPDirectories.parse(params.cwd, params.additionalDirectories)
+      const cwd = ACPDirectories.nativePath(params.cwd)
+      const directories = yield* ACPDirectories.parse(cwd, params.additionalDirectories)
       const mcpServers = yield* supportedMcpServers(params.mcpServers)
-      const session = yield* getSession(params.sessionId, params.cwd)
+      const session = yield* getSession(params.sessionId, cwd)
       yield* ACPDirectories.activate(input.client, session, directories)
       const attachment = yield* input.sessions.attach(session, session.location.directory, mcpServers)
       return yield* ACPReplay.history(
@@ -218,9 +220,10 @@ export function make(input: {
       return {}
     }),
     resumeSession: Effect.fnUntraced(function* (params) {
-      const directories = yield* ACPDirectories.parse(params.cwd, params.additionalDirectories)
+      const cwd = ACPDirectories.nativePath(params.cwd)
+      const directories = yield* ACPDirectories.parse(cwd, params.additionalDirectories)
       const mcpServers = yield* supportedMcpServers(params.mcpServers)
-      const session = yield* getSession(params.sessionId, params.cwd)
+      const session = yield* getSession(params.sessionId, cwd)
       yield* ACPDirectories.activate(input.client, session, directories)
       const attachment = yield* input.sessions.attach(session, session.location.directory, mcpServers)
       return { configOptions: attachment.configOptions }
@@ -232,9 +235,10 @@ export function make(input: {
       return {}
     }),
     forkSession: Effect.fnUntraced(function* (params) {
-      const directories = yield* ACPDirectories.parse(params.cwd, params.additionalDirectories)
+      const cwd = ACPDirectories.nativePath(params.cwd)
+      const directories = yield* ACPDirectories.parse(cwd, params.additionalDirectories)
       const mcpServers = yield* supportedMcpServers(params.mcpServers)
-      const session = yield* getSession(params.sessionId, params.cwd)
+      const session = yield* getSession(params.sessionId, cwd)
       const forked = yield* input.client.session.fork({ sessionID: session.id }).pipe(Effect.catch(ACPClient.classify))
       // Forks inherit the source's grants; replace them with this request's.
       yield* ACPDirectories.activate(input.client, forked, directories)
