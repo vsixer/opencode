@@ -18,7 +18,4 @@
     "github-pr-search": false,
     "materialize-attachment": true,
   },
-  "experimental": {
-    "part_rows": true,
-  },
 }

@@ -5,6 +5,7 @@ import type { Entry } from "@opencode/schema/config"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
 import path from "path"
+import { isDeepStrictEqual } from "node:util"
 import { Effect, FiberMap, PubSub, Semaphore, Stream } from "effect"
 import { Config } from "../../config.js"
 import { ConfigMarkdown } from "../markdown.js"
@@ -37,9 +38,10 @@ export const Plugin = define({
     const watcher = yield* Watcher.Service
     const start = yield* fs.resolve(location.directory)
     const projectRoot = yield* fs.resolve(location.project.directory)
-    const loaded: { entries: Entry[]; skills: Skill.Info[] } = {
-      entries: yield* config.entries(),
+    const loaded: { sources: ReturnType<typeof resolve>; skills: Skill.Info[]; complete: boolean } = {
+      sources: { layers: [], plain: [] },
       skills: [],
+      complete: false,
     }
     const watches = yield* FiberMap.make<string>()
     const changes = yield* PubSub.sliding<string>(1)
@@ -112,13 +114,14 @@ export const Plugin = define({
       return { layer: layerLabel(entryPath), map }
     })
 
-    const sources = () => {
+    function resolve(entries: Entry[]) {
       const result: Source[] = []
       const add = (source: Source) => {
         if (result.some((item) => Skill.Source.equals(item, source))) return
         result.push(source)
       }
-      const items = loaded.entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))
+      const layers = entries.flatMap((entry) => (entry.type === "directory" ? [entry.path] : []))
+      const items = entries.flatMap((entry) => (entry.type === "document" ? (entry.info.skills ?? []) : []))
       for (const item of items) {
         if (URL.canParse(item) && /^(https?:)$/.test(new URL(item).protocol)) {
           add(Skill.UrlSource.make({ type: "url", url: item }))
@@ -132,7 +135,7 @@ export const Plugin = define({
           }),
         )
       }
-      return result
+      return { layers, plain: result }
     }
 
     const load = Effect.fn("ConfigSkillPlugin.load")(function* (source: Source) {
@@ -147,6 +150,8 @@ export const Plugin = define({
                 }).pipe(Effect.as([] as AbsolutePath[])),
               ),
             )
+      // A failed pull yields no directories, the same as an empty index.
+      if (source.type === "url" && directories.length === 0) loaded.complete = false
       const roots = (yield* Effect.forEach(directories, watchDirectory)).flat()
       const skills: Skill.Info[] = []
       for (const directory of directories) {
@@ -178,12 +183,19 @@ export const Plugin = define({
 
     const refresh = Effect.fn("ConfigSkillPlugin.refresh")(
       function* (file?: string) {
+        // Without a changed file the rescan comes from config. The same sources are already loaded and
+        // watched, so skip it unless the last rescan left a remote source unloaded.
+        if (!file) {
+          const sources = resolve(yield* config.entries())
+          if (loaded.complete && isDeepStrictEqual(loaded.sources, sources)) return false
+          loaded.sources = sources
+        }
         yield* FiberMap.clear(watches)
+        loaded.complete = true
         // 1. opencode-configDir слои → parse → fold (frontmatter/body, до decode).
         const layers: ConfigMerge.LayerMap[] = []
-        for (const entry of loaded.entries) {
-          if (entry.type !== "directory") continue
-          layers.push(yield* loadDirectoryEntry(entry.path))
+        for (const entryPath of loaded.sources.layers) {
+          layers.push(yield* loadDirectoryEntry(entryPath))
         }
         const composed = ConfigMerge.foldEntries(layers.filter((layer) => Object.keys(layer.map).length > 0))
         const skills = new Map<Skill.ID, Skill.Info>()
@@ -199,7 +211,7 @@ export const Plugin = define({
           }
         }
         // 2. plain-источники поверх склеенных opencode-слоёв (last-write-wins).
-        const current = sources()
+        const current = loaded.sources.plain
         for (const source of current) {
           for (const skill of yield* load(source)) {
             const existing = skills.get(skill.id)
@@ -221,6 +233,7 @@ export const Plugin = define({
             skills: loaded.skills.map((skill) => skill.id),
           })
         }
+        return true
       },
       (effect, ..._args: [file?: string]) => lock.withPermit(effect),
     )
@@ -233,19 +246,16 @@ export const Plugin = define({
       Stream.runForEach((file) => refresh(file).pipe(Effect.andThen(ctx.skill.reload()))),
       Effect.forkScoped({ startImmediately: true }),
     )
+    // Subscribe before the first config read so an update in between still triggers a rescan.
+    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
+      Stream.runForEach(() =>
+        refresh().pipe(Effect.flatMap((rescanned) => (rescanned ? ctx.skill.reload() : Effect.void))),
+      ),
+      Effect.forkScoped({ startImmediately: true }),
+    )
     yield* refresh()
     yield* ctx.skill.transform((editor) => {
       for (const skill of loaded.skills) editor.add(skill)
     })
-    yield* ctx.event.subscribe({ types: ["config.updated"] }).pipe(
-      Stream.runForEach(() =>
-        config.entries().pipe(
-          Effect.tap((entries) => Effect.sync(() => (loaded.entries = entries))),
-          Effect.andThen(refresh()),
-          Effect.andThen(ctx.skill.reload()),
-        ),
-      ),
-      Effect.forkScoped({ startImmediately: true }),
-    )
   }),
 })

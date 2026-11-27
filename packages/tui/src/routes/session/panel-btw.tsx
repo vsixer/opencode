@@ -452,7 +452,6 @@ export function BtwPanel(props: { parentID: string; width: number }) {
                   <markdown
                     syntaxStyle={syntax()}
                     streaming={true}
-                    internalBlockMode="top-level"
                     content={msg().text}
                     tableOptions={{ style: "grid" }}
                     fg={theme.markdown.text}

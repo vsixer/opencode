@@ -32,7 +32,6 @@ const decodeLegacyAgent = SchemaParser.decodeUnknownResult(ConfigAgentV1.Info)
 const formatIssue = SchemaIssue.makeFormatterDefault()
 const decodeConfig = Schema.decodeUnknownOption(Info)
 type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
-const pathActions = ["external_directory", "read", "edit"] as const satisfies readonly PathAction[]
 const agentKeys = new Set(["variant", ...Object.keys(ConfigAgent.Info.fields)])
 // Fields only V2 understands. A file that uses any of them is read as V2, whatever else it contains.
 const nativeKeys = ["permissions", "request", "system", "disabled"]
@@ -216,7 +215,7 @@ function expandPermissions(rules: Permission.Ruleset, home: string): Permission.
 }
 
 function isPathAction(action: string): action is PathAction {
-  return pathActions.some((item) => item === action)
+  return (Permission.pathActions satisfies readonly PathAction[]).some((item) => item === action)
 }
 
 function expandHome(resource: string, home: string) {
@@ -254,15 +253,8 @@ const decodeComposed = Effect.fnUntraced(function* (name: string, composed: Conf
   const legacy = unsupported.length > 0 && !keys.some((key) => nativeKeys.includes(key))
   if (!legacy && unsupported.length > 0)
     yield* Effect.logWarning("ignored unsupported agent fields", { path: composed.source, fields: unsupported })
-  // Join legacy model + variant without sending native request/permissions through migration.
-  // Embedded and structured native selections, and a variant without a model, stay unchanged.
-  const merged =
-    typeof data.model === "string" &&
-    !data.model.includes("#") &&
-    typeof data.variant === "string" &&
-    /^[^#]+$/.test(data.variant)
-      ? { ...data, model: `${data.model}#${data.variant}` }
-      : data
+  // Native files join a legacy model + variant without sending request/permissions through migration.
+  const merged = ConfigMarkdown.joinLegacyVariant(data)
   const decoded = legacy
     ? Result.map(
         decodeLegacyAgent({ name, ...data, prompt: body }, { errors: "all" }),
@@ -277,7 +269,12 @@ const decodeComposed = Effect.fnUntraced(function* (name: string, composed: Conf
     })
     return
   }
-  const agent = decoded.success
+  // Native rules may still name the media tools by their old experimental names.
+  const permissions = decoded.success.permissions?.map((rule) => ({
+    ...rule,
+    action: ConfigMigrateV1.renamedTool(rule.action),
+  }))
+  const agent = permissions ? ConfigAgent.Info.make({ ...decoded.success, permissions }) : decoded.success
   const info = Option.getOrUndefined(decodeConfig({ agents: { [name]: agent } }))
   if (!info) return
   return new Document({ type: "document", path: AbsolutePath.make(composed.source), info })

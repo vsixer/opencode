@@ -120,7 +120,7 @@ export const Plugin = define({
             const reasoningEffort =
               typeof item.frontmatter.reasoningEffort === "string" ? item.frontmatter.reasoningEffort : undefined
             const { reasoningEffort: _stripped, merge: _merge, ...frontmatter } = item.frontmatter
-            const decoded = decodeCommand({ ...frontmatter, template: item.body })
+            const decoded = decodeCommand({ ...ConfigMarkdown.joinLegacyVariant(frontmatter), template: item.body })
             if (Result.isFailure(decoded)) {
               yield* Effect.logWarning("command file skipped", {
                 filepath: item.source,
